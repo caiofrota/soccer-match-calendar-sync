@@ -187,7 +187,11 @@ uv run --locked python -m unittest -v
 
 O repositório é um único worker/CLI Python 3.11. O check obrigatório `CI / required` valida os
 lockfiles, formatação com Ruff e Prettier, lint, tipos, sintaxe, testes e segurança dos workflows
-em pull requests, pushes para `main` e execuções manuais. Ele não recebe segredos nem altera calendários.
+em pull requests, pushes para `main` e execuções manuais. O workflow
+[`CI`](.github/workflows/ci.yml) executa `npm run lint` e `npm run format:check`, verificando
+todos os arquivos cobertos pelas configurações do projeto, sem aplicar correções automáticas.
+As actions são fixadas pelo SHA do commit, com a versão correspondente nos comentários.
+Ele não recebe segredos nem altera calendários.
 
 O workflow agendado existente é a entrega operacional: usa credenciais de produção para atualizar
 os calendários duas vezes ao dia. Build, publicação de pacote, banco de dados, browser, mobile e
