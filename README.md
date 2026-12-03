@@ -170,7 +170,7 @@ em arquivos parcialmente adicionados.
 
 Para executar o hook manualmente nos arquivos em stage, use `npm run lint-staged`.
 Se a instalação tiver usado `--ignore-scripts`, execute `npm run prepare` para ativar os hooks.
-O CI usa `npm ci --ignore-scripts` e executa as verificações completas, sem instalar hooks.
+Os workflows de validação usam `npm ci --ignore-scripts`, sem instalar hooks.
 
 A configuração segue a documentação oficial do [Husky 9.1.7](https://github.com/typicode/husky/blob/v9.1.7/docs/get-started.md),
 do [lint-staged 17.6.2](https://github.com/lint-staged/lint-staged/tree/v17.6.2#configuration),
@@ -185,13 +185,20 @@ uv run --locked python -m unittest -v
 
 ## CI/CD
 
-O repositório é um único worker/CLI Python 3.11. O check obrigatório `CI / required` valida os
-lockfiles, formatação com Ruff e Prettier, lint, tipos, sintaxe, testes e segurança dos workflows
-em pull requests, pushes para `main` e execuções manuais. O workflow
-[`CI`](.github/workflows/ci.yml) executa `npm run lint` e `npm run format:check`, verificando
-todos os arquivos cobertos pelas configurações do projeto, sem aplicar correções automáticas.
+O workflow [`Code quality`](.github/workflows/code-quality.yml) roda em pull requests e publica
+dois checks independentes:
+
+- **Ruff**: verifica lint e formatação Python com as dependências de desenvolvimento do `uv.lock`.
+- **Prettier**: verifica a formatação dos arquivos suportados com a versão do `package-lock.json`.
+
+Esses checks executam em paralelo e são independentes do workflow `CI`. As verificações cobrem
+todos os arquivos definidos nas configurações do projeto, sem aplicar correções automáticas.
+
+O repositório é um único worker/CLI Python 3.11. O workflow [`CI`](.github/workflows/ci.yml)
+mantém o check `CI / required`, que valida lockfiles, lint JavaScript/JSON com ESLint, tipos,
+sintaxe, testes e segurança dos workflows em pull requests, pushes para `main` e execuções manuais.
 As actions são fixadas pelo SHA do commit, com a versão correspondente nos comentários.
-Ele não recebe segredos nem altera calendários.
+Os workflows de validação não recebem segredos nem alteram calendários.
 
 O workflow agendado existente é a entrega operacional: usa credenciais de produção para atualizar
 os calendários duas vezes ao dia. Build, publicação de pacote, banco de dados, browser, mobile e
