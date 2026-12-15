@@ -1,21 +1,5 @@
-import sys
-import types
 import unittest
 from datetime import datetime, timezone
-
-# Unit tests exercise pure calendar logic without requiring Google SDK installation.
-google = types.ModuleType("google")
-oauth2 = types.ModuleType("google.oauth2")
-oauth2.service_account = types.SimpleNamespace()
-google.oauth2 = oauth2
-api = types.ModuleType("googleapiclient")
-discovery = types.ModuleType("googleapiclient.discovery")
-discovery.build = lambda *args, **kwargs: None
-api.discovery = discovery
-sys.modules.setdefault("google", google)
-sys.modules.setdefault("google.oauth2", oauth2)
-sys.modules.setdefault("googleapiclient", api)
-sys.modules.setdefault("googleapiclient.discovery", discovery)
 
 from match_sync import (
     Target,
