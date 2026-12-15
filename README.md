@@ -205,25 +205,33 @@ Os cenários usam dados controlados e não acessam SportScore nem Google Calenda
 ## CI/CD
 
 O workflow [`Code quality`](.github/workflows/code-quality.yml) roda em pull requests e publica
-quatro checks independentes:
+cinco checks independentes:
 
 - **Ruff**: verifica lint e formatação Python com as dependências de desenvolvimento do `uv.lock`.
 - **Prettier**: verifica a formatação dos arquivos suportados com a versão do `package-lock.json`.
 - **Pytest**: executa `npm test`, incluindo build do CLI, testes e encerramento dos servidores locais.
 - **Mypy**: verifica tipos com `uv run --locked mypy`, também disponível em `npm run typecheck`.
+- **ESLint**: verifica JavaScript e JSON com `npm run lint:eslint`. Ruff é responsável pelo Python.
 
-Esses checks executam em paralelo e são independentes do workflow `CI`. As verificações cobrem
+Esses checks executam em paralelo e são independentes do workflow `Security`. As verificações cobrem
 todos os arquivos definidos nas configurações do projeto, sem aplicar correções automáticas.
 
-O repositório é um único worker/CLI Python 3.11. Durante a migração gradual para `Code quality`,
-o workflow legado [`CI`](.github/workflows/ci.yml) mantém apenas a auditoria dos workflows e o
-lint JavaScript/JSON com ESLint no check `CI / required`. Ele continua rodando em pull requests,
-pushes para `main` e execuções manuais. Build, testes e verificação de tipos executam nos checks
-dedicados do workflow novo.
+O workflow [`Security`](.github/workflows/security.yml) publica o check **Zizmor**, que audita a
+segurança dos workflows em pull requests, pushes para `main` e execuções manuais. O workflow
+antigo `CI` foi substituído por essas duas responsabilidades.
+
+Cada job prepara seu próprio ambiente: baixa o código, configura as ferramentas necessárias e
+instala as dependências dos lockfiles. O resultado e os logs de cada check aparecem diretamente
+no GitHub Actions; um resumo personalizado não é necessário.
+
+Os checks usados pela proteção de `main` devem acompanhar os nomes dos jobs: `Ruff`, `Prettier`,
+`Pytest`, `Mypy`, `ESLint` e `Zizmor`. A configuração de proteção é mantida no GitHub,
+separadamente dos arquivos de workflow.
 As actions são fixadas pelo SHA do commit, com a versão correspondente nos comentários.
 Os workflows de validação não recebem segredos nem alteram calendários.
 
-O workflow agendado existente é a entrega operacional: usa credenciais de produção para atualizar
+O repositório é um worker/CLI Python 3.11. O workflow agendado é a entrega operacional:
+usa credenciais de produção para atualizar
 os calendários duas vezes ao dia. Publicação de pacote, banco de dados, browser, mobile e
 monorepo não se aplicam. Testes contra SportScore e Google Calendar reais ficam fora do check porque
 dependem de serviços externos ou de produção; a suíte do `Code quality` usa mocks e contratos
