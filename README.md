@@ -149,7 +149,7 @@ npm run format
 npm run format:check
 
 # Verificar tipos
-uv run --locked mypy
+npm run typecheck
 ```
 
 As configurações ficam em `pyproject.toml`, `eslint.config.mjs`, `.prettierrc.json` e `.prettierignore`.
@@ -205,25 +205,28 @@ Os cenários usam dados controlados e não acessam SportScore nem Google Calenda
 ## CI/CD
 
 O workflow [`Code quality`](.github/workflows/code-quality.yml) roda em pull requests e publica
-dois checks independentes:
+quatro checks independentes:
 
 - **Ruff**: verifica lint e formatação Python com as dependências de desenvolvimento do `uv.lock`.
 - **Prettier**: verifica a formatação dos arquivos suportados com a versão do `package-lock.json`.
+- **Pytest**: executa `npm test`, incluindo build do CLI, testes e encerramento dos servidores locais.
+- **Mypy**: verifica tipos com `uv run --locked mypy`, também disponível em `npm run typecheck`.
 
 Esses checks executam em paralelo e são independentes do workflow `CI`. As verificações cobrem
 todos os arquivos definidos nas configurações do projeto, sem aplicar correções automáticas.
 
-O repositório é um único worker/CLI Python 3.11. O workflow [`CI`](.github/workflows/ci.yml)
-mantém o check `CI / required`, que valida lockfiles, lint JavaScript/JSON com ESLint, tipos,
-sintaxe, testes e segurança dos workflows em pull requests, pushes para `main` e execuções manuais.
-O CI executa o mesmo `npm test` usado localmente, incluindo build e encerramento dos servidores de teste.
+O repositório é um único worker/CLI Python 3.11. Durante a migração gradual para `Code quality`,
+o workflow legado [`CI`](.github/workflows/ci.yml) mantém apenas a auditoria dos workflows e o
+lint JavaScript/JSON com ESLint no check `CI / required`. Ele continua rodando em pull requests,
+pushes para `main` e execuções manuais. Build, testes e verificação de tipos executam nos checks
+dedicados do workflow novo.
 As actions são fixadas pelo SHA do commit, com a versão correspondente nos comentários.
 Os workflows de validação não recebem segredos nem alteram calendários.
 
 O workflow agendado existente é a entrega operacional: usa credenciais de produção para atualizar
-os calendários duas vezes ao dia. Build, publicação de pacote, banco de dados, browser, mobile e
+os calendários duas vezes ao dia. Publicação de pacote, banco de dados, browser, mobile e
 monorepo não se aplicam. Testes contra SportScore e Google Calendar reais ficam fora do check porque
-dependem de serviços externos ou de produção; a suíte obrigatória usa mocks e contratos
+dependem de serviços externos ou de produção; a suíte do `Code quality` usa mocks e contratos
 determinísticos. As razões, limites e condição de revisão estão registradas em
 [`docs/decisions/0001-ci-cd.md`](docs/decisions/0001-ci-cd.md).
 
