@@ -72,11 +72,8 @@ jobs:
       - name: Check types
         run: uv run --locked mypy
 
-      - name: Validate Python sources
-        run: uv run --locked python -m compileall -q match_sync.py sportscore_client.py
-
-      - name: Run tests
-        run: uv run --locked python -m unittest -v
+      - name: Build CLI and run tests
+        run: npm test
 
       - name: Record validation
         env:

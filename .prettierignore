@@ -5,6 +5,8 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .husky/_/
+.pytest_cache/
+dist/
 credentials.json
 *.ics
 uv.lock

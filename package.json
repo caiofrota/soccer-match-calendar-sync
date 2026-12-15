@@ -7,6 +7,8 @@
   },
   "scripts": {
     "prepare": "husky",
+    "build": "uv run --locked python scripts/build.py",
+    "test": "npm run build && uv run --locked pytest",
     "lint": "npm run lint:python && npm run lint:eslint",
     "lint:python": "uv run --locked ruff check .",
     "lint:eslint": "eslint . --max-warnings=0",

@@ -180,8 +180,27 @@ e do [Prettier](https://prettier.io/docs/precommit).
 ## Testes
 
 ```bash
-uv run --locked python -m unittest -v
+npm test
+
+# Executar apenas os cenários de geração de ICS, depois do build
+npm test -- -k ics
+
+# Gerar o executável sem rodar os testes
+npm run build
+uv run --locked python dist/soccer-match-calendar-sync.pyz --help
 ```
+
+O `npm test` primeiro gera `dist/soccer-match-calendar-sync.pyz` e depois executa o pytest
+uma única vez, com código de saída diferente de zero se o build ou algum teste falhar.
+O arquivo `.pyz` contém os módulos do CLI e seu ponto de entrada; suas dependências continuam
+sendo instaladas pelo `uv sync --locked`, inclusive as extensões nativas do `curl_cffi`.
+
+A suíte cobre os testes unitários existentes, o CLI empacotado em arquivo executável, geração de
+ICS a partir de um provedor HTTP local e criação/atualização de eventos com o Google Calendar
+simulado. Os testes de ICS usam um servidor em `127.0.0.1` com porta dinâmica. Ao final de cada
+teste, a fixture encerra o servidor, fecha o socket e aguarda a thread terminar, inclusive quando
+o teste falha. Há testes específicos para verificar a liberação da porta nos dois casos.
+Os cenários usam dados controlados e não acessam SportScore nem Google Calendar reais.
 
 ## CI/CD
 
@@ -197,6 +216,7 @@ todos os arquivos definidos nas configurações do projeto, sem aplicar correç�
 O repositório é um único worker/CLI Python 3.11. O workflow [`CI`](.github/workflows/ci.yml)
 mantém o check `CI / required`, que valida lockfiles, lint JavaScript/JSON com ESLint, tipos,
 sintaxe, testes e segurança dos workflows em pull requests, pushes para `main` e execuções manuais.
+O CI executa o mesmo `npm test` usado localmente, incluindo build e encerramento dos servidores de teste.
 As actions são fixadas pelo SHA do commit, com a versão correspondente nos comentários.
 Os workflows de validação não recebem segredos nem alteram calendários.
 
