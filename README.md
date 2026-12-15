@@ -136,7 +136,7 @@ têm versões fixadas em `package-lock.json`.
 uv sync --locked
 npm ci
 
-# Lint Python com Ruff e JavaScript/JSON com ESLint
+# Lint Python com Ruff
 npm run lint
 
 # Corrigir automaticamente os problemas de lint que têm correção segura
@@ -152,19 +152,18 @@ npm run format:check
 npm run typecheck
 ```
 
-As configurações ficam em `pyproject.toml`, `eslint.config.mjs`, `.prettierrc.json` e `.prettierignore`.
+As configurações ficam em `pyproject.toml`, `.prettierrc.json` e `.prettierignore`.
 
 ### Hook de pre-commit
 
 O `npm ci` executa o script `prepare` e instala os hooks do Husky. Antes de cada commit,
 o lint-staged processa apenas os arquivos adicionados ao stage com `git add`:
 
-- JavaScript, JSON e JSONC: ESLint com correções automáticas, seguido de Prettier.
-- Markdown e YAML: Prettier.
+- JavaScript, JSON, JSONC, Markdown e YAML: formatação com Prettier.
 - Python: lint com correções seguras e formatação com Ruff.
 
 As correções são incluídas automaticamente no stage. Erros sem correção automática, como
-variáveis indefinidas ou sintaxe inválida, bloqueiam o commit. Em caso de falha, o lint-staged
+variáveis indefinidas em Python ou sintaxe inválida, bloqueiam o commit. Em caso de falha, o lint-staged
 restaura o estado anterior. Alterações não adicionadas ao stage são preservadas, inclusive
 em arquivos parcialmente adicionados.
 
@@ -173,8 +172,7 @@ Se a instalação tiver usado `--ignore-scripts`, execute `npm run prepare` para
 Os workflows de validação usam `npm ci --ignore-scripts`, sem instalar hooks.
 
 A configuração segue a documentação oficial do [Husky 9.1.7](https://github.com/typicode/husky/blob/v9.1.7/docs/get-started.md),
-do [lint-staged 17.6.2](https://github.com/lint-staged/lint-staged/tree/v17.6.2#configuration),
-do [ESLint 10](https://eslint.org/docs/latest/use/configure/configuration-files)
+do [lint-staged 17.6.2](https://github.com/lint-staged/lint-staged/tree/v17.6.2#configuration)
 e do [Prettier](https://prettier.io/docs/precommit).
 
 ## Testes
@@ -205,13 +203,12 @@ Os cenários usam dados controlados e não acessam SportScore nem Google Calenda
 ## CI/CD
 
 O workflow [`Code quality`](.github/workflows/code-quality.yml) roda em pull requests e publica
-cinco checks independentes:
+quatro checks independentes:
 
 - **Ruff**: verifica lint e formatação Python com as dependências de desenvolvimento do `uv.lock`.
 - **Prettier**: verifica a formatação dos arquivos suportados com a versão do `package-lock.json`.
 - **Pytest**: executa `npm test`, incluindo build do CLI, testes e encerramento dos servidores locais.
 - **Mypy**: verifica tipos com `uv run --locked mypy`, também disponível em `npm run typecheck`.
-- **ESLint**: verifica JavaScript e JSON com `npm run lint:eslint`. Ruff é responsável pelo Python.
 
 Esses checks executam em paralelo e são independentes do workflow `Security`. As verificações cobrem
 todos os arquivos definidos nas configurações do projeto, sem aplicar correções automáticas.
@@ -225,7 +222,7 @@ instala as dependências dos lockfiles. O resultado e os logs de cada check apar
 no GitHub Actions; um resumo personalizado não é necessário.
 
 Os checks usados pela proteção de `main` devem acompanhar os nomes dos jobs: `Ruff`, `Prettier`,
-`Pytest`, `Mypy`, `ESLint` e `Zizmor`. A configuração de proteção é mantida no GitHub,
+`Pytest`, `Mypy` e `Zizmor`. A configuração de proteção é mantida no GitHub,
 separadamente dos arquivos de workflow.
 As actions são fixadas pelo SHA do commit, com a versão correspondente nos comentários.
 Os workflows de validação não recebem segredos nem alteram calendários.
