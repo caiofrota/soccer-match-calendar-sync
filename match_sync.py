@@ -2,7 +2,15 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
+import pkgutil
+import re
+import sys
+import tempfile
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -18,6 +26,9 @@ CALDESC = "Calendário comunitário não oficial. Dados por SportScore: https://
 TIMEZONE = "America/Fortaleza"
 SCOPES = ["https://www.googleapis.com/auth/calendar"]
 CREDENTIALS_FILE = "credentials.json"
+TARGETS_FILE = "targets.json"
+MAX_PARALLEL_TARGETS = 2
+TARGET_TYPES = ("team", "competition")
 SPORTSCORE_URL = "https://sportscore.com"
 SPORTSCORE_ATTRIBUTION = f"Dados por SportScore: {SPORTSCORE_URL}/"
 
@@ -32,11 +43,72 @@ class Target:
         return f"{self.kind}:{self.slug}"
 
 
+@dataclass(frozen=True)
+class CalendarTarget:
+    name: str
+    target: Target
+    calendar_id: str
+
+
+# Identifies the calendar in each line while sync-all interleaves several targets.
+log_prefix: ContextVar[str] = ContextVar("log_prefix", default="")
+
+
+def log(message: str) -> None:
+    # A single write keeps lines from concurrent targets from being mixed together.
+    sys.stdout.write(f"{log_prefix.get()}{message}\n")
+    sys.stdout.flush()
+
+
+def parse_targets(content: str | bytes) -> list[CalendarTarget]:
+    entries = json.loads(content)
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Targets file must contain a non-empty list")
+    fields = {"name", "type", "slug", "calendar_id"}
+    targets: list[CalendarTarget] = []
+    for position, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict) or set(entry) != fields:
+            raise ValueError(f"Target #{position} must have exactly: {', '.join(sorted(fields))}")
+        if not all(isinstance(value, str) for value in entry.values()):
+            raise ValueError(f"Target #{position} must contain only text values")
+        for field in ("name", "slug"):
+            if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", entry[field]):
+                raise ValueError(f"Target #{position} has an invalid {field}: {entry[field]!r}")
+        if entry["type"] not in TARGET_TYPES:
+            raise ValueError(f"Target #{position} has an invalid type: {entry['type']!r}")
+        if not re.fullmatch(r"[^@\s]+@group\.calendar\.google\.com", entry["calendar_id"]):
+            raise ValueError(
+                f"Target #{position} has an invalid calendar_id: {entry['calendar_id']!r}"
+            )
+        targets.append(
+            CalendarTarget(
+                entry["name"], Target(entry["type"], entry["slug"]), entry["calendar_id"]
+            )
+        )
+    for field, values in (
+        ("name", [item.name for item in targets]),
+        ("type and slug", [item.target.key for item in targets]),
+        ("calendar_id", [item.calendar_id for item in targets]),
+    ):
+        if len(set(values)) != len(values):
+            raise ValueError(f"Targets file has a duplicate {field}")
+    return targets
+
+
+def load_targets() -> list[CalendarTarget]:
+    # Resolved next to the modules, so it works from the checkout, the image and the .pyz archive.
+    content = pkgutil.get_data("sportscore_client", TARGETS_FILE)
+    if content is None:
+        raise FileNotFoundError(f"Targets file '{TARGETS_FILE}' not found.")
+    return parse_targets(content)
+
+
 def get_calendar_service():
-    if not os.path.exists(CREDENTIALS_FILE):
-        raise FileNotFoundError(f"Credentials file '{CREDENTIALS_FILE}' not found.")
+    credentials_file = os.environ.get("GOOGLE_CREDENTIALS_FILE") or CREDENTIALS_FILE
+    if not os.path.exists(credentials_file):
+        raise FileNotFoundError(f"Credentials file '{credentials_file}' not found.")
     credentials = service_account.Credentials.from_service_account_file(
-        CREDENTIALS_FILE, scopes=SCOPES
+        credentials_file, scopes=SCOPES
     )
     return build("calendar", "v3", credentials=credentials)
 
@@ -186,7 +258,7 @@ def sync_to_google_calendar(target: Target, calendar_id: str) -> None:
     for match in matches:
         existing = choose_existing(match, target, events)
         if not existing and not should_create_event(match):
-            print(f"[GCAL][skipped-past] {display_summary(match)} — {match.kickoff.isoformat()}")
+            log(f"[GCAL][skipped-past] {display_summary(match)} — {match.kickoff.isoformat()}")
             continue
         body = event_body(match, target)
         if existing:
@@ -201,8 +273,8 @@ def sync_to_google_calendar(target: Target, calendar_id: str) -> None:
             events.append(created_event)
             created += 1
             action = "created"
-        print(f"[GCAL][{action}] {display_summary(match)} — {match.kickoff.isoformat()}")
-    print(f"[GCAL] target={target.key} matches={len(matches)} created={created} updated={updated}")
+        log(f"[GCAL][{action}] {display_summary(match)} — {match.kickoff.isoformat()}")
+    log(f"[GCAL] target={target.key} matches={len(matches)} created={created} updated={updated}")
 
 
 def ics_escape(value: str) -> str:
@@ -245,7 +317,36 @@ def generate_ics(target: Target, output_file: str) -> None:
     lines.append("END:VCALENDAR")
     with open(output_file, "w", encoding="utf-8", newline="") as output:
         output.write("\r\n".join(lines) + "\r\n")
-    print(f"[ICS] target={target.key} matches={len(matches)} output={output_file}")
+    log(f"[ICS] target={target.key} matches={len(matches)} output={output_file}")
+
+
+def sync_all(targets: list[CalendarTarget], *, dry_run: bool = False) -> bool:
+    """Process every target and report whether all of them succeeded."""
+
+    def process(item: CalendarTarget, output_dir: str) -> Optional[str]:
+        log_prefix.set(f"[{item.name}] ")
+        try:
+            if dry_run:
+                generate_ics(item.target, os.path.join(output_dir, f"{item.name}.ics"))
+            else:
+                sync_to_google_calendar(item.target, item.calendar_id)
+        except Exception as error:
+            log(f"[ERROR] {traceback.format_exc().rstrip()}")
+            return " ".join(f"{type(error).__name__}: {error}".split())
+        return None
+
+    with (
+        tempfile.TemporaryDirectory(prefix="match-sync-") as output_dir,
+        ThreadPoolExecutor(max_workers=MAX_PARALLEL_TARGETS) as executor,
+    ):
+        errors = list(executor.map(lambda item: process(item, output_dir), targets))
+
+    failed = sum(error is not None for error in errors)
+    log(f"[SUMMARY] mode={'dry-run' if dry_run else 'gcalendar'}")
+    for item, error in zip(targets, errors, strict=True):
+        log(f"[SUMMARY] {item.name}: {'ok' if error is None else f'FAILED — {error}'}")
+    log(f"[SUMMARY] total={len(targets)} succeeded={len(targets) - failed} failed={failed}")
+    return failed == 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -253,17 +354,27 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     for command in ("ics", "gcalendar"):
         child = subparsers.add_parser(command)
-        child.add_argument("--target-type", choices=("team", "competition"), required=True)
+        child.add_argument("--target-type", choices=TARGET_TYPES, required=True)
         child.add_argument("--slug", required=True)
         if command == "ics":
             child.add_argument("--output", "-o", default="calendar.ics")
         else:
             child.add_argument("--calendar-id", "-c", required=True)
+    every = subparsers.add_parser("sync-all", help=f"process every calendar in {TARGETS_FILE}")
+    every.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="query SportScore and generate temporary ICS files without accessing Google Calendar",
+    )
     return parser
 
 
 def main(argv: Optional[list[str]] = None) -> None:
     args = build_parser().parse_args(argv)
+    if args.command == "sync-all":
+        if not sync_all(load_targets(), dry_run=args.dry_run):
+            raise SystemExit(1)
+        return
     target = Target(args.target_type, args.slug)
     if args.command == "ics":
         generate_ics(target, args.output)

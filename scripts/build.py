@@ -16,6 +16,7 @@ def main() -> None:
             module = ROOT / name
             compile(module.read_bytes(), str(module), "exec")
             shutil.copyfile(module, source / name)
+        shutil.copyfile(ROOT / "targets.json", source / "targets.json")
         ARTIFACT.parent.mkdir(parents=True, exist_ok=True)
         zipapp.create_archive(
             source,

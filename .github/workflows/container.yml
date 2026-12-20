@@ -1,0 +1,75 @@
+name: Container
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Pushes run one at a time so that an older commit never overwrites the main tag.
+concurrency:
+  group: container-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/caiofrota/soccer-match-calendar-sync
+
+jobs:
+  quality:
+    name: Quality
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/code-quality.yml
+    permissions:
+      contents: read
+
+  build:
+    name: Container build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build --platform linux/amd64 --tag "$IMAGE:test" .
+
+      - name: Run container help
+        run: docker run --rm --read-only --tmpfs /tmp "$IMAGE:test" --help
+
+  publish:
+    name: Publish image
+    if: github.event_name == 'push'
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build --platform linux/amd64 --tag "$IMAGE:main" --tag "$IMAGE:sha-$GITHUB_SHA" .
+
+      - name: Run container help
+        run: docker run --rm --read-only --tmpfs /tmp "$IMAGE:main" --help
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Push image
+        run: |
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:main"

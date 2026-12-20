@@ -76,6 +76,55 @@ uv run python match_sync.py ics \
   --target-type team \
   --slug brazil-women \
   --output calendar.ics
+
+# Todos os calendários de targets.json
+uv run python match_sync.py sync-all
+
+# Validar o SportScore gerando ICS temporários, sem credencial nem acesso ao Google
+uv run python match_sync.py sync-all --dry-run
+```
+
+O `sync-all` processa os alvos de [`targets.json`](targets.json), no máximo dois ao mesmo tempo.
+A falha de um alvo não interrompe os demais: cada linha do log começa pelo nome do alvo e, no fim,
+um resumo mostra o resultado de cada um. O código de saída é `1` se algum alvo falhou. O
+`--dry-run` grava os arquivos ICS em um diretório temporário, removido ao final.
+
+A credencial é lida de `credentials.json` no diretório atual, ou do caminho definido em
+`GOOGLE_CREDENTIALS_FILE`.
+
+## Execução em container
+
+A imagem é publicada em `ghcr.io/caiofrota/soccer-match-calendar-sync` a cada push na `main`, com
+as tags `main` e `sha-<commit>`. Ela roda como o usuário sem privilégios `10001:10001`, funciona
+com o sistema de arquivos somente leitura e não contém credenciais. Sem argumentos, executa
+`sync-all`.
+
+```bash
+# Validação sem credencial e sem acesso ao Google Calendar
+docker run --rm --read-only --tmpfs /tmp \
+  ghcr.io/caiofrota/soccer-match-calendar-sync:main sync-all --dry-run
+
+# Sincronização real
+docker run --rm --init --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -v /caminho/seguro/credentials.json:/run/secrets/google-credentials.json:ro \
+  -e GOOGLE_CREDENTIALS_FILE=/run/secrets/google-credentials.json \
+  ghcr.io/caiofrota/soccer-match-calendar-sync:main
+```
+
+O arquivo montado precisa ser legível pelo UID `10001` (por exemplo, dono `10001` e modo `0400`).
+O `--init` repassa sinais de parada ao processo. Para reproduzir uma versão exata, use a tag
+`sha-<commit>`.
+
+Enquanto o workflow agendado continuar ativo, não agende a sincronização real do container nos
+mesmos horários: duas execuções simultâneas no mesmo calendário podem disputar a criação do mesmo
+evento.
+
+Para construir localmente:
+
+```bash
+docker build --platform linux/amd64 -t soccer-match-calendar-sync .
+docker run --rm --read-only --tmpfs /tmp soccer-match-calendar-sync sync-all --dry-run
 ```
 
 ## Alvos configurados no GitHub Actions
@@ -91,6 +140,9 @@ uv run python match_sync.py ics \
 | Copa do Mundo masculina | competição | `fifa-world-cup`              |
 | Copa do Mundo feminina  | competição | `fifa-womens-world-cup`       |
 | Brasil feminino         | time       | `brazil-women`                |
+
+Os mesmos alvos, com os IDs dos calendários, estão em [`targets.json`](targets.json), usado pelo
+`sync-all` e pela imagem. Enquanto o workflow agendado existir, inclua um alvo novo nos dois lugares.
 
 Cada calendário usa uma variável em
 `Settings > Secrets and variables > Actions > Variables`:
@@ -213,6 +265,12 @@ quatro checks independentes:
 Esses checks executam em paralelo e são independentes do workflow `Security`. As verificações cobrem
 todos os arquivos definidos nas configurações do projeto, sem aplicar correções automáticas.
 
+O workflow [`Container`](.github/workflows/container.yml) constrói a imagem. Em pull requests, ele
+só faz o build e executa `--help` no container, sem publicar. Em push na `main`, chama o
+`Code quality` e, se os quatro checks passarem, constrói a imagem `linux/amd64`, executa `--help` e
+publica as tags `main` e `sha-<commit>` no GHCR com o `GITHUB_TOKEN`. Apenas esse job de publicação
+recebe `packages: write`.
+
 O workflow [`Security`](.github/workflows/security.yml) publica o check **Zizmor**, que audita a
 segurança dos workflows em pull requests, pushes para `main` e execuções manuais. O workflow
 antigo `CI` foi substituído por essas duas responsabilidades.
@@ -229,7 +287,8 @@ Os workflows de validação não recebem segredos nem alteram calendários.
 
 O repositório é um worker/CLI Python 3.11. O workflow agendado é a entrega operacional:
 usa credenciais de produção para atualizar
-os calendários duas vezes ao dia. Publicação de pacote, banco de dados, browser, mobile e
+os calendários duas vezes ao dia. A imagem de container é a outra entrega e não sincroniza nada
+durante o CI. Banco de dados, browser, mobile e
 monorepo não se aplicam. Testes contra SportScore e Google Calendar reais ficam fora do check porque
 dependem de serviços externos ou de produção; a suíte do `Code quality` usa mocks e contratos
 determinísticos. As razões, limites e condição de revisão estão registradas em
