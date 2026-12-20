@@ -94,38 +94,45 @@ A credencial é lida de `credentials.json` no diretório atual, ou do caminho de
 
 ## Execução em container
 
-A imagem é publicada em `ghcr.io/caiofrota/soccer-match-calendar-sync` a cada push na `main`, com
-as tags `main` e `sha-<commit>`. Ela roda como o usuário sem privilégios `10001:10001`, funciona
-com o sistema de arquivos somente leitura e não contém credenciais. Sem argumentos, executa
-`sync-all`.
+Nenhuma imagem é publicada em registro. O host de produção baixa a `main`, confere se os checks
+do commit passaram no GitHub e constrói a imagem localmente. A imagem roda como o usuário sem
+privilégios `10001:10001`, funciona com o sistema de arquivos somente leitura e não contém
+credenciais. Sem argumentos, executa `sync-all`.
 
 ```bash
-# Validação sem credencial e sem acesso ao Google Calendar
-docker run --rm --read-only --tmpfs /tmp \
-  ghcr.io/caiofrota/soccer-match-calendar-sync:main sync-all --dry-run
+commit=$(git rev-parse HEAD)
+# Os checks do commit precisam ter passado antes do build.
+gh api "repos/caiofrota/soccer-match-calendar-sync/commits/$commit/check-runs" \
+  --jq '.check_runs[] | "\(.name): \(.conclusion)"'
 
-# Sincronização real
-docker run --rm --init --read-only --tmpfs /tmp \
-  --cap-drop ALL --security-opt no-new-privileges \
-  -v /caminho/seguro/credentials.json:/run/secrets/google-credentials.json:ro \
-  -e GOOGLE_CREDENTIALS_FILE=/run/secrets/google-credentials.json \
-  ghcr.io/caiofrota/soccer-match-calendar-sync:main
+docker build --platform linux/amd64 -t "soccer-match-calendar-sync:$commit" .
 ```
 
-O arquivo montado precisa ser legível pelo UID `10001` (por exemplo, dono `10001` e modo `0400`).
-O `--init` repassa sinais de parada ao processo. Para reproduzir uma versão exata, use a tag
-`sha-<commit>`.
+O [`deploy/compose.yaml`](deploy/compose.yaml) define o serviço `sync` no perfil `job`: cada
+execução sincroniza todos os alvos e termina. Ele não tem `build:` e exige duas variáveis:
+
+- `APP_IMAGE`: a imagem construída localmente, por exemplo `soccer-match-calendar-sync:<commit>`;
+- `APP_SECRETS`: o diretório que contém `google-credentials.json`.
+
+```bash
+export APP_IMAGE="soccer-match-calendar-sync:$commit" APP_SECRETS=/caminho/dos/segredos
+
+# Validação sem credencial e sem acesso ao Google Calendar
+docker compose -f deploy/compose.yaml --profile job run --rm sync sync-all --dry-run
+
+# Sincronização real
+docker compose -f deploy/compose.yaml --profile job run --rm sync
+```
+
+O serviço roda com sistema de arquivos somente leitura, `/tmp` em memória, sem capabilities,
+com `no-new-privileges`, `init` e limite de 512 MiB de memória. A credencial é montada somente
+leitura em `/run/secrets/google-credentials.json`, apontada por `GOOGLE_CREDENTIALS_FILE`, e
+precisa ser legível pelo UID `10001` (por exemplo, dono `10001` e modo `0400`). Mesmo no
+`--dry-run`, o arquivo precisa existir, porque o Compose monta o volume antes de iniciar.
 
 Enquanto o workflow agendado continuar ativo, não agende a sincronização real do container nos
 mesmos horários: duas execuções simultâneas no mesmo calendário podem disputar a criação do mesmo
 evento.
-
-Para construir localmente:
-
-```bash
-docker build --platform linux/amd64 -t soccer-match-calendar-sync .
-docker run --rm --read-only --tmpfs /tmp soccer-match-calendar-sync sync-all --dry-run
-```
 
 ## Alvos configurados no GitHub Actions
 
@@ -265,11 +272,12 @@ quatro checks independentes:
 Esses checks executam em paralelo e são independentes do workflow `Security`. As verificações cobrem
 todos os arquivos definidos nas configurações do projeto, sem aplicar correções automáticas.
 
-O workflow [`Container`](.github/workflows/container.yml) constrói a imagem. Em pull requests, ele
-só faz o build e executa `--help` no container, sem publicar. Em push na `main`, chama o
-`Code quality` e, se os quatro checks passarem, constrói a imagem `linux/amd64`, executa `--help` e
-publica as tags `main` e `sha-<commit>` no GHCR com o `GITHUB_TOKEN`. Apenas esse job de publicação
-recebe `packages: write`.
+O workflow [`Container`](.github/workflows/container.yml) roda em pull requests e em push na `main`,
+sem publicar imagens. Ele valida o `deploy/compose.yaml` (opções de segurança, variáveis
+obrigatórias e ausência de `build:`), constrói a imagem `linux/amd64` e executa `--help` no
+container. Em push na `main`, também chama o `Code quality`, para que o commit da `main` tenha os
+mesmos checks que o host de produção confere antes de construir a própria imagem. O workflow tem
+apenas permissão de leitura.
 
 O workflow [`Security`](.github/workflows/security.yml) publica o check **Zizmor**, que audita a
 segurança dos workflows em pull requests, pushes para `main` e execuções manuais. O workflow
@@ -287,8 +295,8 @@ Os workflows de validação não recebem segredos nem alteram calendários.
 
 O repositório é um worker/CLI Python 3.11. O workflow agendado é a entrega operacional:
 usa credenciais de produção para atualizar
-os calendários duas vezes ao dia. A imagem de container é a outra entrega e não sincroniza nada
-durante o CI. Banco de dados, browser, mobile e
+os calendários duas vezes ao dia. A imagem construída pelo host de produção é a outra entrega; o CI só a
+constrói e não sincroniza nada. Banco de dados, browser, mobile e
 monorepo não se aplicam. Testes contra SportScore e Google Calendar reais ficam fora do check porque
 dependem de serviços externos ou de produção; a suíte do `Code quality` usa mocks e contratos
 determinísticos. As razões, limites e condição de revisão estão registradas em
