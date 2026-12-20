@@ -2,12 +2,13 @@ name: Code quality
 
 on:
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: code-quality-${{ github.event.pull_request.number }}
+  group: code-quality-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:

@@ -1,0 +1,11 @@
+# Only the files copied by the Dockerfile enter the build context.
+*
+!match_sync.py
+!sportscore_client.py
+!targets.json
+!pyproject.toml
+!uv.lock
+
+# Credentials must never reach the image, even if the list above grows.
+**/credentials.json
+**/.env*
