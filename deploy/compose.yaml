@@ -1,0 +1,28 @@
+# One run of `sync-all` for every calendar in targets.json; the container exits afterwards.
+#
+# APP_IMAGE: image built locally from a main commit whose checks passed.
+# APP_SECRETS: directory that holds google-credentials.json, readable by UID 10001.
+#
+#   docker compose -f deploy/compose.yaml --profile job run --rm sync
+name: soccer-match-calendar-sync
+
+services:
+  sync:
+    profiles: [job]
+    image: ${APP_IMAGE:?}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    mem_limit: 512m
+    environment:
+      GOOGLE_CREDENTIALS_FILE: /run/secrets/google-credentials.json
+    volumes:
+      - type: bind
+        source: ${APP_SECRETS:?}/google-credentials.json
+        target: /run/secrets/google-credentials.json
+        read_only: true

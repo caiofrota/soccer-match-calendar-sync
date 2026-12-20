@@ -8,15 +8,16 @@ on:
 permissions:
   contents: read
 
-# Pushes run one at a time so that an older commit never overwrites the main tag.
 concurrency:
   group: container-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  IMAGE: ghcr.io/caiofrota/soccer-match-calendar-sync
+  IMAGE: soccer-match-calendar-sync:ci
 
 jobs:
+  # Code quality only runs on pull requests by itself. Running it here gives every main
+  # commit the checks that the production host verifies before building its own image.
   quality:
     name: Quality
     if: github.event_name == 'push'
@@ -26,7 +27,6 @@ jobs:
 
   build:
     name: Container build
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -36,40 +36,36 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build image
-        run: docker build --platform linux/amd64 --tag "$IMAGE:test" .
-
-      - name: Run container help
-        run: docker run --rm --read-only --tmpfs /tmp "$IMAGE:test" --help
-
-  publish:
-    name: Publish image
-    if: github.event_name == 'push'
-    needs: quality
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build image
-        run: docker build --platform linux/amd64 --tag "$IMAGE:main" --tag "$IMAGE:sha-$GITHUB_SHA" .
-
-      - name: Run container help
-        run: docker run --rm --read-only --tmpfs /tmp "$IMAGE:main" --help
-
-      - name: Log in to GitHub Container Registry
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-
-      - name: Push image
+      - name: Validate Compose file
         run: |
-          docker push "$IMAGE:sha-$GITHUB_SHA"
-          docker push "$IMAGE:main"
+          secrets_dir="$RUNNER_TEMP/secrets"
+          mkdir -p "$secrets_dir"
+          touch "$secrets_dir/google-credentials.json"
+          rendered="$RUNNER_TEMP/compose.json"
+          APP_IMAGE="$IMAGE" APP_SECRETS="$secrets_dir" \
+            docker compose -f deploy/compose.yaml --profile job config --format json > "$rendered"
+          jq -e --arg image "$IMAGE" '
+            .services.sync as $s
+            | $s.image == $image and ($s | has("build") | not) and $s.profiles == ["job"]
+              and $s.read_only == true and $s.init == true and $s.cap_drop == ["ALL"]
+              and $s.security_opt == ["no-new-privileges:true"] and $s.tmpfs == ["/tmp"]
+              and ($s.mem_limit | tostring | IN("536870912", "512m"))
+              and $s.environment.GOOGLE_CREDENTIALS_FILE == "/run/secrets/google-credentials.json"
+              and ($s.volumes | map({type, source, target, read_only})) == [{
+                "type": "bind",
+                "source": ($ENV.RUNNER_TEMP + "/secrets/google-credentials.json"),
+                "target": "/run/secrets/google-credentials.json",
+                "read_only": true
+              }]
+          ' "$rendered" > /dev/null
+          if env -u APP_IMAGE -u APP_SECRETS \
+            docker compose -f deploy/compose.yaml --profile job config --quiet 2> /dev/null; then
+            echo "::error::Compose must require APP_IMAGE and APP_SECRETS"
+            exit 1
+          fi
+
+      - name: Build image
+        run: docker build --platform linux/amd64 --tag "$IMAGE" .
+
+      - name: Run container help
+        run: docker run --rm --read-only --tmpfs /tmp "$IMAGE" --help
